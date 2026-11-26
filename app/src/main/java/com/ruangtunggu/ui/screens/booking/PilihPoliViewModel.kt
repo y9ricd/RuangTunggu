@@ -30,8 +30,15 @@ class PilihPoliViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
-            val list = queueRepository.getAvailablePoliList()
-            _uiState.update { it.copy(isLoading = false, poliList = list) }
+            queueRepository.poliListFlow.collect { list ->
+                _uiState.update { state ->
+                    state.copy(
+                        isLoading = false,
+                        poliList = list,
+                        selectedPoli = list.firstOrNull { it.id == state.selectedPoli?.id }
+                    )
+                }
+            }
         }
     }
 

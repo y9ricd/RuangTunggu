@@ -33,6 +33,11 @@ class CariRsPoliViewModel @Inject constructor(
 
     init {
         loadHospitals(showShimmer = true)
+        viewModelScope.launch {
+            queueRepository.hospitalsFlow.collect {
+                loadHospitals(showShimmer = false)
+            }
+        }
     }
 
     fun initializeFilter(initialFilter: String) {

@@ -1,8 +1,12 @@
 package com.ruangtunggu.di
 
-import com.ruangtunggu.BuildConfig
-import com.ruangtunggu.data.repository.SupabaseAuthRepositoryImpl
-import com.ruangtunggu.data.repository.SupabaseQueueRepositoryImpl
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.ktx.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ktx.firestore
+import com.google.firebase.ktx.Firebase
+import com.ruangtunggu.data.repository.FirebaseAuthRepositoryImpl
+import com.ruangtunggu.data.repository.FirebaseQueueRepositoryImpl
 import com.ruangtunggu.domain.repository.AuthRepository
 import com.ruangtunggu.domain.repository.QueueRepository
 import dagger.Binds
@@ -10,31 +14,19 @@ import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
-import io.github.jan.supabase.SupabaseClient
-import io.github.jan.supabase.auth.Auth
-import io.github.jan.supabase.createSupabaseClient
-import io.github.jan.supabase.postgrest.Postgrest
-import io.github.jan.supabase.realtime.Realtime
-import io.github.jan.supabase.storage.Storage
 import javax.inject.Singleton
 
 @Module
 @InstallIn(SingletonComponent::class)
-object SupabaseModule {
+object FirebaseModule {
 
     @Provides
     @Singleton
-    fun provideSupabaseClient(): SupabaseClient {
-        return createSupabaseClient(
-            supabaseUrl = BuildConfig.SUPABASE_URL,
-            supabaseKey = BuildConfig.SUPABASE_ANON_KEY
-        ) {
-            install(Auth)
-            install(Postgrest)
-            install(Realtime)
-            install(Storage)
-        }
-    }
+    fun provideFirebaseAuth(): FirebaseAuth = Firebase.auth
+
+    @Provides
+    @Singleton
+    fun provideFirebaseFirestore(): FirebaseFirestore = Firebase.firestore
 }
 
 @Module
@@ -44,12 +36,12 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindAuthRepository(
-        impl: SupabaseAuthRepositoryImpl
+        impl: FirebaseAuthRepositoryImpl
     ): AuthRepository
 
     @Binds
     @Singleton
     abstract fun bindQueueRepository(
-        impl: SupabaseQueueRepositoryImpl
+        impl: FirebaseQueueRepositoryImpl
     ): QueueRepository
 }

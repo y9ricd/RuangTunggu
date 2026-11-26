@@ -46,6 +46,29 @@ class PilihDokterJadwalViewModel @Inject constructor(
 
     private var currentPoliShort = "Anak"
 
+    init {
+        viewModelScope.launch {
+            queueRepository.doctorsFlow.collect {
+                if (!_uiState.value.isLoading) {
+                    val list = queueRepository.getDoctorsForPoli(
+                        currentPoliShort,
+                        _uiState.value.selectedDateIndex
+                    )
+                    _uiState.update { state ->
+                        val updatedSelected = list.firstOrNull { it.id == state.selectedDoctor?.id }
+                            ?: list.firstOrNull()
+                        state.copy(
+                            doctors = list,
+                            selectedDoctor = updatedSelected,
+                            selectedSlotTime = state.selectedSlotTime
+                                ?: updatedSelected?.slots?.firstOrNull { !it.isFull }?.time
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     fun loadDoctors(poliShortName: String, dateIndex: Int = 0) {
         currentPoliShort = poliShortName
         viewModelScope.launch {

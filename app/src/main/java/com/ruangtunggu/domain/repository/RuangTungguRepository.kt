@@ -44,6 +44,9 @@ interface QueueRepository {
     val notificationsFlow: StateFlow<List<NotificationItem>>
     val chatMessagesFlow: StateFlow<List<ChatMessageItem>>
     val remindersFlow: StateFlow<List<ReminderToggleItem>>
+    val hospitalsFlow: StateFlow<List<HospitalItem>>
+    val poliListFlow: StateFlow<List<PoliItem>>
+    val doctorsFlow: StateFlow<List<DoctorScheduleItem>>
 
     fun getOfflineCachedTicket(): ActiveQueue?
     suspend fun clearForFreshAccount()

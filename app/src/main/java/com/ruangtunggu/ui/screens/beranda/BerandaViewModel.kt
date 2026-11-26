@@ -100,6 +100,22 @@ class BerandaViewModel @Inject constructor(
                 _uiState.update { it.copy(unreadNotificationCount = unread) }
             }
         }
+        viewModelScope.launch {
+            queueRepository.hospitalsFlow.collect {
+                val filtered = queueRepository.getNearbyHospitals(
+                    query = _uiState.value.searchQuery,
+                    poliFilter = "Semua"
+                )
+                _uiState.update { it.copy(nearbyHospitals = filtered) }
+            }
+        }
+        viewModelScope.launch {
+            queueRepository.poliListFlow.collect { polis ->
+                if (polis.isNotEmpty()) {
+                    _uiState.update { it.copy(popularPoliList = polis.take(4).map { p -> p.shortName }) }
+                }
+            }
+        }
     }
 
     fun onTabSelected(tab: HomeTab) {

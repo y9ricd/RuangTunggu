@@ -7,6 +7,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.hilt.android)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.google.services)
 }
 
 android {
@@ -14,7 +15,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.ruangtunggu"
+        applicationId = "com.RuangTunggu"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
@@ -22,16 +23,9 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // Penting: Gunakan tanda kutip ter-escape \"...\" untuk tipe String pada buildConfigField
-        buildConfigField("String", "SUPABASE_URL", "\"https://yqfoolhywaxntsmhvqsv.supabase.co\"")
         // Kunci Resmi Cloudflare Turnstile (Gunakan "1x00000000000000000000AA" untuk testing/selalu
         // lolos)
         buildConfigField("String", "CLOUDFLARE_SITE_KEY", "\"0x4AAAAAAFw8TFi2EluS2Wwm\"")
-        buildConfigField(
-                "String",
-                "SUPABASE_ANON_KEY",
-                "\"sb_publishable_Nomw6A4WtjKfLfdq5N4A1w_KAmoz5nL\""
-        )
     }
 
     buildTypes {
@@ -83,19 +77,17 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.coroutines.play.services)
 
     // Dagger Hilt 2.55
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
     implementation(libs.androidx.hilt.navigation.compose)
 
-    // Supabase Kotlin SDK (Auth, Postgrest, Realtime, Storage)
-    implementation(platform(libs.supabase.bom))
-    implementation(libs.supabase.auth)
-    implementation(libs.supabase.postgrest)
-    implementation(libs.supabase.realtime)
-    implementation(libs.supabase.storage)
-    implementation(libs.ktor.client.okhttp)
+    // Firebase SDK (Auth + Cloud Firestore)
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
+    implementation(libs.firebase.firestore)
 
     // Image loading
     implementation(libs.coil.compose)
