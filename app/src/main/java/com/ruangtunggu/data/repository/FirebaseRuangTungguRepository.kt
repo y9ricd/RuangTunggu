@@ -5,7 +5,7 @@ import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
 import com.ruangtunggu.data.local.OfflineTicketStore
 import com.ruangtunggu.data.local.StoredUserAccount
@@ -449,6 +449,9 @@ class FirebaseQueueRepositoryImpl @Inject constructor(
     override val poliListFlow: StateFlow<List<PoliItem>> = _poliListFlow.asStateFlow()
 
     private var ticketCounter = 23
+    private val userListeners = mutableListOf<ListenerRegistration>()
+    private var lastObservedQueuePhase: QueuePhase? = null
+    private var lastObservedQueueStatus: QueueStatus? = null
 
     init {
         scope.launch {
@@ -458,9 +461,21 @@ class FirebaseQueueRepositoryImpl @Inject constructor(
         firebaseAuth.addAuthStateListener { auth ->
             val uid = auth.currentUser?.uid
             if (uid != null) {
-                scope.launch { loadUserDataFromFirestore(uid) }
+                scope.launch {
+                    seedMasterDataIfEmpty()
+                    attachUserDataListeners(uid)
+                }
+            } else {
+                detachUserListeners()
             }
         }
+    }
+
+    private fun detachUserListeners() {
+        userListeners.forEach { runCatching { it.remove() } }
+        userListeners.clear()
+        lastObservedQueuePhase = null
+        lastObservedQueueStatus = null
     }
 
     private fun attachMasterDataListeners() {
@@ -543,135 +558,185 @@ class FirebaseQueueRepositoryImpl @Inject constructor(
 
     private fun currentUid(): String? = firebaseAuth.currentUser?.uid
 
-    private suspend fun loadUserDataFromFirestore(uid: String) {
+    private suspend fun attachUserDataListeners(uid: String) {
+        detachUserListeners()
         val patientRef = firestore.collection(FirestoreCollections.PATIENTS).document(uid)
 
-        // 1. Queues & History
-        runCatching {
-            val queueDocs = patientRef.collection(FirestoreCollections.QUEUES)
-                .orderBy("created_at", Query.Direction.DESCENDING)
-                .get()
-                .await()
-                .documents
+        // 1. Real-time Queues & History (subcollection `patients/{uid}/queues` for RuangTunggu-Admin collectionGroup compatibility)
+        val queueReg = patientRef.collection(FirestoreCollections.QUEUES)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
 
-            val queues = queueDocs.mapNotNull { doc ->
-                val statusStr = doc.getString("status") ?: QueueStatus.ACTIVE.name
-                val phaseStr = doc.getString("phase") ?: QueuePhase.MENUNGGU.name
-                val status = runCatching { QueueStatus.valueOf(statusStr) }.getOrDefault(QueueStatus.ACTIVE)
-                val phase = runCatching { QueuePhase.valueOf(phaseStr) }.getOrDefault(QueuePhase.MENUNGGU)
-                val sequence = (doc.get("upcoming_sequence") as? List<*>)?.mapNotNull { it as? String }
-                    ?: emptyList()
-
-                ActiveQueue(
-                    id = doc.getString("id") ?: doc.id,
-                    userQueueNumber = doc.getString("user_queue_number") ?: "A-024",
-                    currentServedNumber = doc.getString("current_served_number") ?: "A-019",
-                    poliName = doc.getString("poli_name") ?: "Poli Umum",
-                    doctorName = doc.getString("doctor_name") ?: "Dokter",
-                    hospitalName = doc.getString("hospital_name") ?: "Rumah Sakit",
-                    hospitalAddress = doc.getString("hospital_address") ?: "-",
-                    scheduleDateTime = doc.getString("schedule_date_time") ?: "-",
-                    estimatedServeClock = doc.getString("estimated_serve_clock") ?: "08:30",
-                    remainingQueues = (doc.getLong("remaining_queues") ?: 5L).toInt(),
-                    avgConsultMinutesMin = (doc.getLong("avg_consult_minutes_min") ?: 5L).toInt(),
-                    avgConsultMinutesMax = (doc.getLong("avg_consult_minutes_max") ?: 6L).toInt(),
-                    progress = (doc.getDouble("progress") ?: 0.58).toFloat(),
-                    phase = phase,
-                    status = status,
-                    upcomingSequence = sequence,
-                    qrPayload = doc.getString("qr_payload") ?: "",
-                    isOfflineCached = true
-                )
-            }
-
-            val active = queues.firstOrNull { it.status == QueueStatus.ACTIVE || it.status == QueueStatus.PAUSED }
-            _activeQueueFlow.value = active
-            offlineTicketStore.saveOfflineTicket(active)
-
-            val historyItems = queues.map { q ->
-                val remainingText = when (q.status) {
-                    QueueStatus.CANCELLED -> docReasonOrDefault(queueDocs.firstOrNull { it.id == q.id }?.getString("cancel_reason"))
-                    QueueStatus.COMPLETED -> "Selesai diperiksa"
-                    QueueStatus.PAUSED -> "Dokter visite/darurat"
-                    QueueStatus.ACTIVE -> if (q.phase == QueuePhase.DIPANGGIL) "Sedang dipanggil!" else "Sisa ${q.remainingQueues} antrean"
+                val sortedDocs = snapshot.documents.sortedByDescending {
+                    it.getLong("created_at") ?: 0L
                 }
-                val subInfo = when (q.status) {
-                    QueueStatus.CANCELLED -> "Kuota dikembalikan"
-                    QueueStatus.COMPLETED -> q.scheduleDateTime
-                    else -> q.dynamicWaitRangeText
-                }
-                QueueHistoryItem(
-                    id = q.id,
-                    hospitalName = q.hospitalName,
-                    poliAndDate = "${q.poliName} · ${q.scheduleDateTime}",
-                    doctorName = q.doctorName,
-                    queueNumber = q.userQueueNumber,
-                    remainingInfo = remainingText,
-                    subStatusInfo = subInfo,
-                    progress = q.progress,
-                    status = q.status
-                )
-            }
-            _historyFlow.value = historyItems
-            offlineTicketStore.saveHistoryList(historyItems)
-        }
+                val queues = sortedDocs.map { doc ->
+                    val statusStr = doc.getString("status") ?: QueueStatus.ACTIVE.name
+                    val phaseStr = doc.getString("phase") ?: QueuePhase.MENUNGGU.name
+                    val status = runCatching { QueueStatus.valueOf(statusStr) }.getOrDefault(QueueStatus.ACTIVE)
+                    val phase = runCatching { QueuePhase.valueOf(phaseStr) }.getOrDefault(QueuePhase.MENUNGGU)
+                    val sequence = (doc.get("upcoming_sequence") as? List<*>)?.mapNotNull { it as? String }
+                        ?: emptyList()
 
-        // 2. Notifications
-        runCatching {
-            val notifDocs = patientRef.collection(FirestoreCollections.NOTIFICATIONS)
-                .orderBy("created_at", Query.Direction.DESCENDING)
-                .get()
-                .await()
-                .documents
-            if (notifDocs.isNotEmpty()) {
-                _notificationsFlow.value = notifDocs.map { doc ->
-                    NotificationItem(
+                    ActiveQueue(
                         id = doc.getString("id") ?: doc.id,
-                        title = doc.getString("title") ?: "Info",
-                        body = doc.getString("body") ?: "",
-                        timeAgo = doc.getString("time_ago") ?: "Hari ini",
-                        category = doc.getString("category") ?: "INFO",
-                        isUnread = doc.getBoolean("is_unread") ?: false,
-                        dayGroup = doc.getString("day_group") ?: "Hari ini"
+                        userQueueNumber = doc.getString("user_queue_number") ?: "A-024",
+                        currentServedNumber = doc.getString("current_served_number") ?: "A-019",
+                        poliName = doc.getString("poli_name") ?: "Poli Umum",
+                        doctorName = doc.getString("doctor_name") ?: "Dokter",
+                        hospitalName = doc.getString("hospital_name") ?: "Rumah Sakit",
+                        hospitalAddress = doc.getString("hospital_address") ?: "-",
+                        scheduleDateTime = doc.getString("schedule_date_time") ?: "-",
+                        estimatedServeClock = doc.getString("estimated_serve_clock") ?: "08:30",
+                        remainingQueues = (doc.getLong("remaining_queues") ?: 5L).toInt(),
+                        avgConsultMinutesMin = (doc.getLong("avg_consult_minutes_min") ?: 5L).toInt(),
+                        avgConsultMinutesMax = (doc.getLong("avg_consult_minutes_max") ?: 6L).toInt(),
+                        progress = (doc.getDouble("progress") ?: 0.58).toFloat(),
+                        phase = phase,
+                        status = status,
+                        upcomingSequence = sequence,
+                        qrPayload = doc.getString("qr_payload") ?: "",
+                        isOfflineCached = true
                     )
                 }
-            } else {
-                defaultNotifications.forEachIndexed { idx, item ->
-                    saveNotificationToFirestore(uid, item, System.currentTimeMillis() - idx * 1000L)
-                }
-            }
-        }
 
-        // 3. Chat Messages
-        runCatching {
-            val chatDocs = patientRef.collection(FirestoreCollections.CHAT_MESSAGES)
-                .orderBy("created_at", Query.Direction.ASCENDING)
-                .get()
-                .await()
-                .documents
-            if (chatDocs.isNotEmpty()) {
-                _chatMessagesFlow.value = chatDocs.map { doc ->
-                    ChatMessageItem(
-                        id = doc.getString("id") ?: doc.id,
-                        senderName = doc.getString("sender_name") ?: "Petugas Loket RS",
-                        message = doc.getString("message") ?: "",
-                        time = doc.getString("time") ?: "09.46",
-                        isFromUser = doc.getBoolean("is_from_user") ?: false
+                val active = queues.firstOrNull {
+                    it.status == QueueStatus.ACTIVE || it.status == QueueStatus.PAUSED
+                }
+
+                // Trigger notification if Web Admin updated phase or completed the queue remotely
+                if (active != null && snapshot.metadata.hasPendingWrites().not()) {
+                    if (lastObservedQueuePhase != null && lastObservedQueuePhase != active.phase) {
+                        when (active.phase) {
+                            QueuePhase.PERINGATAN_DEKAT -> notificationHelper.showNotification(
+                                title = "Giliran Anda Sudah Dekat!",
+                                message = "Sisa ${active.remainingQueues} antrean sebelum nomor ${active.userQueueNumber}."
+                            )
+                            QueuePhase.DIPANGGIL -> notificationHelper.showNotification(
+                                title = "Nomor ${active.userQueueNumber} Dipanggil!",
+                                message = "Silakan menuju ${active.poliName} (${active.hospitalName})."
+                            )
+                            QueuePhase.DIJEDA -> notificationHelper.showNotification(
+                                title = "Antrean Dijeda Sementara",
+                                message = "Dokter sedang menangani tindakan darurat. Nomor ${active.userQueueNumber} tetap aman."
+                            )
+                            else -> Unit
+                        }
+                    }
+                    lastObservedQueuePhase = active.phase
+                    lastObservedQueueStatus = active.status
+                } else if (active == null && lastObservedQueueStatus == QueueStatus.ACTIVE) {
+                    val latest = queues.firstOrNull()
+                    if (latest != null && latest.status == QueueStatus.COMPLETED) {
+                        _completedConsultationFlow.value = CompletedConsultation(
+                            queueNumber = latest.userQueueNumber,
+                            hospitalName = latest.hospitalName,
+                            poliName = latest.poliName,
+                            doctorName = latest.doctorName
+                        )
+                    }
+                    lastObservedQueuePhase = null
+                    lastObservedQueueStatus = latest?.status
+                }
+
+                _activeQueueFlow.value = active
+                offlineTicketStore.saveOfflineTicket(active)
+
+                val historyItems = queues.map { q ->
+                    val cancelReason = sortedDocs.firstOrNull { it.id == q.id }?.getString("cancel_reason")
+                    val remainingText = when (q.status) {
+                        QueueStatus.CANCELLED -> docReasonOrDefault(cancelReason)
+                        QueueStatus.COMPLETED -> "Selesai diperiksa"
+                        QueueStatus.PAUSED -> "Dokter visite/darurat"
+                        QueueStatus.ACTIVE -> if (q.phase == QueuePhase.DIPANGGIL) "Sedang dipanggil!" else "Sisa ${q.remainingQueues} antrean"
+                    }
+                    val subInfo = when (q.status) {
+                        QueueStatus.CANCELLED -> "Kuota dikembalikan"
+                        QueueStatus.COMPLETED -> q.scheduleDateTime
+                        else -> q.dynamicWaitRangeText
+                    }
+                    QueueHistoryItem(
+                        id = q.id,
+                        hospitalName = q.hospitalName,
+                        poliAndDate = "${q.poliName} · ${q.scheduleDateTime}",
+                        doctorName = q.doctorName,
+                        queueNumber = q.userQueueNumber,
+                        remainingInfo = remainingText,
+                        subStatusInfo = subInfo,
+                        progress = q.progress,
+                        status = q.status
                     )
                 }
-            } else {
-                defaultChatMessages.forEach { saveChatToFirestore(uid, it) }
+                _historyFlow.value = historyItems
+                offlineTicketStore.saveHistoryList(historyItems)
             }
-        }
+        userListeners += queueReg
 
-        // 4. Reminders
-        runCatching {
-            val reminderDocs = patientRef.collection(FirestoreCollections.REMINDERS)
-                .get()
-                .await()
-                .documents
-            if (reminderDocs.isNotEmpty()) {
-                _remindersFlow.value = reminderDocs.map { doc ->
+        // 2. Real-time Notifications
+        val notifReg = patientRef.collection(FirestoreCollections.NOTIFICATIONS)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                if (snapshot.isEmpty) {
+                    scope.launch {
+                        defaultNotifications.forEachIndexed { idx, item ->
+                            runCatching { saveNotificationToFirestore(uid, item, System.currentTimeMillis() - idx * 1000L) }
+                        }
+                    }
+                    return@addSnapshotListener
+                }
+                val items = snapshot.documents
+                    .sortedByDescending { it.getLong("created_at") ?: 0L }
+                    .map { doc ->
+                        NotificationItem(
+                            id = doc.getString("id") ?: doc.id,
+                            title = doc.getString("title") ?: "Info",
+                            body = doc.getString("body") ?: "",
+                            timeAgo = doc.getString("time_ago") ?: "Hari ini",
+                            category = doc.getString("category") ?: "INFO",
+                            isUnread = doc.getBoolean("is_unread") ?: false,
+                            dayGroup = doc.getString("day_group") ?: "Hari ini"
+                        )
+                    }
+                _notificationsFlow.value = items
+            }
+        userListeners += notifReg
+
+        // 3. Real-time Chat Messages
+        val chatReg = patientRef.collection(FirestoreCollections.CHAT_MESSAGES)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                if (snapshot.isEmpty) {
+                    scope.launch {
+                        defaultChatMessages.forEach { runCatching { saveChatToFirestore(uid, it) } }
+                    }
+                    return@addSnapshotListener
+                }
+                val items = snapshot.documents
+                    .sortedBy { it.getLong("created_at") ?: 0L }
+                    .map { doc ->
+                        ChatMessageItem(
+                            id = doc.getString("id") ?: doc.id,
+                            senderName = doc.getString("sender_name") ?: "Petugas Loket RS",
+                            message = doc.getString("message") ?: "",
+                            time = doc.getString("time") ?: "09.46",
+                            isFromUser = doc.getBoolean("is_from_user") ?: false
+                        )
+                    }
+                _chatMessagesFlow.value = items
+            }
+        userListeners += chatReg
+
+        // 4. Real-time Reminders
+        val reminderReg = patientRef.collection(FirestoreCollections.REMINDERS)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                if (snapshot.isEmpty) {
+                    scope.launch {
+                        defaultReminders.forEach { runCatching { saveReminderToFirestore(uid, it) } }
+                    }
+                    return@addSnapshotListener
+                }
+                _remindersFlow.value = snapshot.documents.map { doc ->
                     ReminderToggleItem(
                         id = doc.getString("id") ?: doc.id,
                         title = doc.getString("title") ?: "Pengingat",
@@ -679,10 +744,8 @@ class FirebaseQueueRepositoryImpl @Inject constructor(
                         isEnabled = doc.getBoolean("is_enabled") ?: true
                     )
                 }
-            } else {
-                defaultReminders.forEach { saveReminderToFirestore(uid, it) }
             }
-        }
+        userListeners += reminderReg
     }
 
     private fun docReasonOrDefault(reason: String?): String =
@@ -1281,8 +1344,14 @@ class FirebaseQueueRepositoryImpl @Inject constructor(
         queue: ActiveQueue,
         cancelReason: String? = null
     ) {
+        val profile = offlineTicketStore.getCurrentProfile()
+        val now = System.currentTimeMillis()
         val data = mutableMapOf<String, Any>(
             "id" to queue.id,
+            "patient_id" to uid,
+            "patient_name" to (profile?.fullName ?: "Pasien"),
+            "patient_nik" to (profile?.nik ?: "-"),
+            "patient_phone" to (profile?.phone ?: "-"),
             "user_queue_number" to queue.userQueueNumber,
             "current_served_number" to queue.currentServedNumber,
             "poli_name" to queue.poliName,
@@ -1299,11 +1368,14 @@ class FirebaseQueueRepositoryImpl @Inject constructor(
             "status" to queue.status.name,
             "upcoming_sequence" to queue.upcomingSequence,
             "qr_payload" to queue.qrPayload,
-            "created_at" to System.currentTimeMillis()
+            "updated_at" to now,
+            "created_at" to now
         )
         if (!cancelReason.isNullOrBlank()) {
             data["cancel_reason"] = cancelReason
         }
+        // Store under patients/{uid}/queues/{id} so RuangTunggu-Admin's collectionGroup("queues")
+        // can resolve d.ref.parent.parent.id as patient uid cleanly without null parent errors.
         firestore.collection(FirestoreCollections.PATIENTS)
             .document(uid)
             .collection(FirestoreCollections.QUEUES)
