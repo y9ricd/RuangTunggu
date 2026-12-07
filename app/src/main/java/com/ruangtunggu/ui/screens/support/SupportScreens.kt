@@ -1,5 +1,6 @@
 package com.ruangtunggu.ui.screens.support
 
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.PhoneAndroid
@@ -67,6 +69,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -110,7 +113,7 @@ data class SupportUiState(
     val reminders: List<ReminderToggleItem> = emptyList(),
     val profile: PatientProfile = PatientProfile(),
     val selectedNotifFilter: String = "Semua",
-    val generatedOtpCode: String? = null,
+    val resetEmailSentTo: String? = null,
     val isPasswordResetDone: Boolean = false,
     val selectedNotificationDetail: NotificationItem? = null
 )
@@ -224,16 +227,16 @@ class SupportViewModel @Inject constructor(
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             val result = authRepository.requestPasswordResetOtp(nikOrEmail)
             result.fold(
-                onSuccess = { otp ->
+                onSuccess = { sentEmail ->
                     queueRepository.addSystemAndInAppNotification(
-                        title = "Kode OTP Reset Kata Sandi: $otp",
-                        body = "Kode verifikasi pemulihan akun RuangTunggu untuk $nikOrEmail adalah $otp.",
+                        title = "Tautan Reset Kata Sandi Terkirim",
+                        body = "Tautan atur ulang kata sandi telah dikirim ke $sentEmail. Cek Inbox atau folder Spam.",
                         category = "INFO"
                     )
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            generatedOtpCode = otp,
+                            resetEmailSentTo = sentEmail,
                             errorMessage = null
                         )
                     }
@@ -242,12 +245,16 @@ class SupportViewModel @Inject constructor(
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            errorMessage = err.message ?: "Gagal mengirim kode OTP"
+                            errorMessage = err.message ?: "Gagal mengirim email reset kata sandi"
                         )
                     }
                 }
             )
         }
+    }
+
+    fun resetForgotPasswordStep() {
+        _uiState.update { it.copy(resetEmailSentTo = null, errorMessage = null) }
     }
 
     fun verifyOtpAndResetPassword(
@@ -1721,15 +1728,21 @@ fun ForgotPasswordScreen(
     viewModel: SupportViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     var emailOrNikInput by remember { mutableStateOf("") }
-    var otpInput by remember { mutableStateOf("") }
-    var newPasswordInput by remember { mutableStateOf("") }
+    var resendCooldownSec by remember { mutableIntStateOf(0) }
     val scrollState = rememberScrollState()
 
-    // Auto-scroll when OTP is generated so new password field and button are immediately visible
-    LaunchedEffect(uiState.generatedOtpCode) {
-        if (uiState.generatedOtpCode != null) {
-            scrollState.animateScrollTo(scrollState.maxValue)
+    LaunchedEffect(uiState.resetEmailSentTo) {
+        if (uiState.resetEmailSentTo != null) {
+            resendCooldownSec = 60
+        }
+    }
+
+    LaunchedEffect(resendCooldownSec) {
+        if (resendCooldownSec > 0) {
+            kotlinx.coroutines.delay(1000)
+            resendCooldownSec -= 1
         }
     }
 
@@ -1759,7 +1772,7 @@ fun ForgotPasswordScreen(
                         color = RTColors.PureWhite
                     )
                     Text(
-                        text = "Pulihkan akses akun Anda",
+                        text = "Pulihkan akses akun via Gmail",
                         fontSize = 12.5.sp,
                         color = RTColors.PureWhite.copy(alpha = 0.92f)
                     )
@@ -1773,170 +1786,82 @@ fun ForgotPasswordScreen(
                 .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            val isOtpStep = uiState.generatedOtpCode != null && !uiState.isPasswordResetDone
-            val circleSize = if (isOtpStep) 80.dp else 128.dp
-            val innerCircleSize = if (isOtpStep) 56.dp else 88.dp
-            val iconSize = if (isOtpStep) 28.dp else 42.dp
+            val sentEmail = uiState.resetEmailSentTo
 
-            Spacer(modifier = Modifier.height(if (isOtpStep) 10.dp else 20.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
-            // Top Illustration Circle (compact when typing new password)
             Box(
                 modifier = Modifier
-                    .size(circleSize)
+                    .size(112.dp)
                     .clip(CircleShape)
                     .background(RTColors.QuickActionUniformBg),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .size(innerCircleSize)
+                        .size(78.dp)
                         .clip(CircleShape)
                         .background(RTColors.MintSurfaceActive),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (uiState.isPasswordResetDone) {
-                            Icons.Default.Check
+                        imageVector = if (sentEmail != null) {
+                            Icons.Outlined.MarkEmailRead
                         } else {
                             Icons.Outlined.Lock
                         },
                         contentDescription = null,
                         tint = RTColors.BrandPrimaryTeal,
-                        modifier = Modifier.size(iconSize)
+                        modifier = Modifier.size(38.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(if (isOtpStep) 12.dp else 18.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
-            if (uiState.isPasswordResetDone) {
-                // Step 3: Password Successfully Changed (Kata sandi berhasil dirubah.png)
+            if (sentEmail != null) {
                 Text(
-                    text = "Kata sandi berhasil diubah!",
+                    text = "Cek Email Anda",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                     color = RTColors.NavyHeading
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Kata sandi baru untuk akun $emailOrNikInput telah disimpan di database. Silakan masuk kembali.",
+                    text = "Tautan atur ulang kata sandi telah dikirim ke:\n$sentEmail\n\nBuka Gmail (cek Inbox atau folder Spam), klik tautan dari Firebase untuk membuat kata sandi baru, lalu kembali masuk.",
                     fontSize = 13.5.sp,
                     lineHeight = 20.sp,
                     color = RTColors.SlateBodyText,
                     textAlign = TextAlign.Center
                 )
-                Spacer(modifier = Modifier.height(24.dp))
-                RTPrimaryButton(
-                    text = "Masuk sekarang",
-                    onClick = onBackClick
-                )
-            } else {
-                Text(
-                    text = if (uiState.generatedOtpCode == null) {
-                        "Atur ulang kata sandi"
-                    } else {
-                        "Verifikasi Kode OTP"
-                    },
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = RTColors.NavyHeading
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Text(
-                    text = if (uiState.generatedOtpCode == null) {
-                        "Masukkan NIK atau email yang terdaftar.\nKami akan mengirim notifikasi kode verifikasi."
-                    } else {
-                        "Kode OTP telah dikirim ke bar notifikasi ponsel Anda.\nMasukkan kode OTP dan kata sandi baru."
-                    },
-                    fontSize = 13.5.sp,
-                    lineHeight = 20.sp,
-                    color = RTColors.SlateBodyText,
-                    textAlign = TextAlign.Center
-                )
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                // Interactive Push Notification Banner when OTP is generated
-                val currentOtp = uiState.generatedOtpCode
-                if (currentOtp != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .springClickable { otpInput = currentOtp }
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(RTColors.QuickActionUniformBg)
-                            .border(1.5.dp, RTColors.BrandPrimaryTeal, RoundedCornerShape(16.dp))
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(RTColors.BrandPrimaryTeal),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.NotificationsActive,
-                                contentDescription = null,
-                                tint = RTColors.PureWhite,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Notifikasi Terkirim · Kode OTP: $currentOtp",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = RTColors.BrandDarkTeal
-                            )
-                            Text(
-                                text = "Ketuk banner ini untuk mengisi kode OTP otomatis",
-                                fontSize = 11.5.sp,
-                                color = RTColors.BrandPrimaryTeal
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(14.dp))
-                }
+                Spacer(modifier = Modifier.height(22.dp))
 
                 RTFloatingCard(cornerRadius = 22.dp, contentPadding = PaddingValues(20.dp)) {
-                    RTTextField(
-                        label = "NIK / Email Terdaftar",
-                        value = emailOrNikInput,
-                        onValueChange = { emailOrNikInput = it },
-                        placeholder = "Masukkan NIK atau email terdaftar",
-                        leadingIcon = Icons.Outlined.Badge,
-                        isValidCheck = emailOrNikInput.trim().length >= 5
+                    RTPrimaryButton(
+                        text = "Buka Aplikasi Email / Gmail",
+                        onClick = {
+                            runCatching {
+                                val intent = Intent(Intent.ACTION_MAIN).apply {
+                                    addCategory(Intent.CATEGORY_APP_EMAIL)
+                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                }
+                                context.startActivity(intent)
+                            }
+                        }
                     )
-
-                    if (currentOtp != null) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        RTTextField(
-                            label = "Kode Verifikasi OTP (6 Digit)",
-                            value = otpInput,
-                            onValueChange = { otpInput = it },
-                            placeholder = "Contoh: $currentOtp",
-                            leadingIcon = Icons.Outlined.VerifiedUser,
-                            keyboardType = KeyboardType.Number,
-                            maxLength = 6,
-                            digitsOnly = true,
-                            isValidCheck = otpInput == currentOtp
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-                        RTTextField(
-                            label = "Kata Sandi Baru",
-                            value = newPasswordInput,
-                            onValueChange = { newPasswordInput = it },
-                            placeholder = "Minimal 8 karakter",
-                            leadingIcon = Icons.Outlined.Lock,
-                            isPassword = true,
-                            keyboardType = KeyboardType.Password
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onBackClick,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text(
+                            text = "Kembali ke Halaman Masuk",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = RTColors.BrandPrimaryTeal
                         )
                     }
 
@@ -1950,38 +1875,83 @@ fun ForgotPasswordScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(18.dp))
-
-                    if (currentOtp == null) {
-                        RTPrimaryButton(
-                            text = "Kirim kode verifikasi",
-                            isLoading = uiState.isLoading,
-                            onClick = { viewModel.sendForgotPasswordOtp(emailOrNikInput) }
-                        )
-                    } else {
-                        RTPrimaryButton(
-                            text = "Simpan kata sandi baru",
-                            isLoading = uiState.isLoading,
-                            onClick = {
-                                viewModel.verifyOtpAndResetPassword(
-                                    nikOrEmail = emailOrNikInput,
-                                    otpInput = otpInput,
-                                    newPassword = newPasswordInput
-                                )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = if (resendCooldownSec > 0) {
+                            "Kirim ulang tautan dalam $resendCooldownSec detik"
+                        } else {
+                            "Tidak menerima email? Kirim ulang"
+                        },
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (resendCooldownSec > 0) RTColors.SlateBodyText else RTColors.BrandPrimaryTeal,
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .springClickable(enabled = resendCooldownSec == 0 && !uiState.isLoading) {
+                                viewModel.sendForgotPasswordOtp(emailOrNikInput)
                             }
-                        )
+                            .padding(4.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = "Gunakan email / NIK lain",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = RTColors.BrandPrimaryTeal,
+                    modifier = Modifier
+                        .springClickable { viewModel.resetForgotPasswordStep() }
+                        .padding(vertical = 6.dp, horizontal = 12.dp)
+                )
+            } else {
+                Text(
+                    text = "Atur ulang kata sandi",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = RTColors.NavyHeading
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = "Masukkan email Gmail atau NIK yang terdaftar.\nKami akan mengirim tautan reset kata sandi ke Gmail Anda.",
+                    fontSize = 13.5.sp,
+                    lineHeight = 20.sp,
+                    color = RTColors.SlateBodyText,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                RTFloatingCard(cornerRadius = 22.dp, contentPadding = PaddingValues(20.dp)) {
+                    RTTextField(
+                        label = "Email / NIK Terdaftar",
+                        value = emailOrNikInput,
+                        onValueChange = { emailOrNikInput = it },
+                        placeholder = "Contoh: nama@gmail.com atau 16 digit NIK",
+                        leadingIcon = Icons.Outlined.Badge,
+                        isValidCheck = emailOrNikInput.trim().contains("@") ||
+                            (emailOrNikInput.trim().length == 16 && emailOrNikInput.trim().all { it.isDigit() })
+                    )
+
+                    if (uiState.errorMessage != null) {
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = "Kirim ulang kode OTP",
-                            fontSize = 12.5.sp,
+                            text = uiState.errorMessage!!,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = RTColors.BrandPrimaryTeal,
-                            modifier = Modifier
-                                .align(Alignment.CenterHorizontally)
-                                .springClickable { viewModel.sendForgotPasswordOtp(emailOrNikInput) }
-                                .padding(4.dp)
+                            color = RTColors.ErrorRed
                         )
                     }
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    RTPrimaryButton(
+                        text = "Kirim tautan ke Gmail",
+                        isLoading = uiState.isLoading,
+                        onClick = { viewModel.sendForgotPasswordOtp(emailOrNikInput) }
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(20.dp))

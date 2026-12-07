@@ -194,22 +194,36 @@ class FirebaseAuthRepositoryImpl @Inject constructor(
     override suspend fun requestPasswordResetOtp(nikOrEmail: String): Result<String> {
         val clean = nikOrEmail.trim()
         if (clean.isBlank()) {
-            return Result.failure(IllegalArgumentException("Harap masukkan NIK atau email yang terdaftar"))
+            return Result.failure(IllegalArgumentException("Harap masukkan email atau NIK yang terdaftar"))
         }
 
-        val resolvedEmail = runCatching { resolveAuthEmail(clean) }.getOrNull()
-        if (!resolvedEmail.isNullOrBlank() && !resolvedEmail.endsWith("@ruangtunggu.id")) {
-            runCatching { firebaseAuth.sendPasswordResetEmail(resolvedEmail).await() }
+        return try {
+            val resolvedEmail = resolveAuthEmail(clean)
+            if (!resolvedEmail.contains("@") || resolvedEmail.endsWith("@ruangtunggu.id")) {
+                return Result.failure(
+                    IllegalArgumentException("Akun ini belum terhubung ke alamat Gmail/email aktif.")
+                )
+            }
+
+            firebaseAuth.sendPasswordResetEmail(resolvedEmail).await()
+
+            notificationHelper.showNotification(
+                title = "Email Reset Kata Sandi Terkirim ✉️",
+                message = "Buka Gmail ($resolvedEmail) dan klik tautan reset kata sandi dari Firebase."
+            )
+            Result.success(resolvedEmail)
+        } catch (e: FirebaseAuthInvalidUserException) {
+            Result.failure(IllegalArgumentException("Email tidak terdaftar di RuangTunggu."))
+        } catch (e: FirebaseAuthInvalidCredentialsException) {
+            Result.failure(IllegalArgumentException("Format email tidak valid."))
+        } catch (e: Exception) {
+            Result.failure(
+                IllegalStateException(
+                    e.localizedMessage ?: "Gagal mengirim email reset kata sandi. Periksa koneksi internet Anda.",
+                    e
+                )
+            )
         }
-
-        val otp = (100000..999999).random().toString()
-        lastGeneratedOtp = otp
-
-        notificationHelper.showNotification(
-            title = "Kode Verifikasi Reset Kata Sandi: $otp",
-            message = "Gunakan kode OTP $otp untuk mengatur ulang kata sandi akun RuangTunggu ($clean)."
-        )
-        return Result.success(otp)
     }
 
     override suspend fun confirmPasswordReset(
@@ -223,15 +237,22 @@ class FirebaseAuthRepositoryImpl @Inject constructor(
         if (newPassword.length < 8) {
             return Result.failure(IllegalArgumentException("Kata sandi baru minimal 8 karakter"))
         }
-        offlineTicketStore.updateAccountPassword(nikOrEmail.trim(), newPassword)
-        firebaseAuth.currentUser?.let { user ->
-            runCatching { user.updatePassword(newPassword).await() }
+        val currentUser = firebaseAuth.currentUser
+        if (currentUser == null) {
+            return Result.failure(
+                IllegalStateException(
+                    "Untuk keamanan Firebase, silakan buka tautan reset kata sandi yang dikirim ke email Anda (cek Inbox/Spam), lalu login dengan sandi baru."
+                )
+            )
         }
-        notificationHelper.showNotification(
-            title = "Kata Sandi Berhasil Diubah ✓",
-            message = "Kata sandi akun RuangTunggu Anda telah diperbarui. Silakan masuk dengan kata sandi baru."
-        )
-        return Result.success(Unit)
+        return runCatching {
+            currentUser.updatePassword(newPassword).await()
+            offlineTicketStore.updateAccountPassword(nikOrEmail.trim(), newPassword)
+            notificationHelper.showNotification(
+                title = "Kata Sandi Berhasil Diubah ✓",
+                message = "Kata sandi akun RuangTunggu Anda telah diperbarui. Silakan masuk dengan kata sandi baru."
+            )
+        }
     }
 
     override suspend fun updateProfile(
