@@ -62,7 +62,7 @@ data class ActiveQueue(
     @SerialName("upcoming_sequence") val upcomingSequence: List<String> = listOf(
         "A-020", "A-021", "A-022", "A-023", "A-024"
     ),
-    @SerialName("qr_payload") val qrPayload: String = "ruangtunggu://antrean?id=q-a024&no=A-024&rs=RS+Sehat+Sidoarjo&poli=Poli+Anak&dokter=dr.+Abdul%2C+Sp.A&jadwal=Kam%2C+22+Okt+08%3A00",
+    @SerialName("qr_payload") val qrPayload: String = "https://ruangtunggu-289e0.web.app/antrean?id=q-a024&no=A-024&rs=RS+Sehat+Sidoarjo&poli=Poli+Anak&dokter=dr.+Abdul%2C+Sp.A&jadwal=Kam%2C+22+Okt+08%3A00",
     @SerialName("is_offline_cached") val isOfflineCached: Boolean = true
 ) {
     /**

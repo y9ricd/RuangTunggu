@@ -44,7 +44,11 @@ fun RuangTungguNavHost(
 ) {
     LaunchedEffect(deepLinkUri) {
         val uri = deepLinkUri ?: return@LaunchedEffect
-        if (uri.scheme == "ruangtunggu" && (uri.host == "antrean" || uri.host == "tiket")) {
+        val isCustomScheme = uri.scheme == "ruangtunggu" && (uri.host == "antrean" || uri.host == "tiket")
+        val isAppLink = (uri.scheme == "https" || uri.scheme == "http") &&
+            (uri.host == "ruangtunggu-289e0.web.app" || uri.host == "ruangtunggu-289e0.firebaseapp.com") &&
+            (uri.path?.startsWith("/antrean") == true || uri.path?.startsWith("/tiket") == true)
+        if (isCustomScheme || isAppLink) {
             val queueNumber = uri.getQueryParameter("no").orEmpty()
             val hospitalName = uri.getQueryParameter("rs").orEmpty()
             val poliName = uri.getQueryParameter("poli").orEmpty()

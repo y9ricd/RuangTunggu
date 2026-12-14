@@ -685,7 +685,7 @@ fun PendaftaranBerhasilScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         RTQrCodeCanvas(
-                            qrPayload = ticket?.qrPayload?.takeIf { it.startsWith("ruangtunggu://") }
+                            qrPayload = ticket?.qrPayload?.takeIf { it.startsWith("https://ruangtunggu-289e0.web.app/antrean") }
                                 ?: buildQueueQrDeepLink(
                                     queueId = ticket?.id ?: "q-a023",
                                     queueNumber = ticket?.userQueueNumber ?: "A-023",

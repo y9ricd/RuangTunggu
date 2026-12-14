@@ -646,7 +646,7 @@ class FirebaseQueueRepositoryImpl @Inject constructor(
                     val qHosp = doc.getString("hospital_name") ?: "Rumah Sakit"
                     val qSched = doc.getString("schedule_date_time") ?: "-"
                     val rawQr = doc.getString("qr_payload").orEmpty()
-                    val normalizedQr = if (rawQr.startsWith("ruangtunggu://")) {
+                    val normalizedQr = if (rawQr.startsWith("https://ruangtunggu-289e0.web.app/antrean")) {
                         rawQr
                     } else {
                         buildQueueQrDeepLink(qId, qNum, qHosp, qPoli, qDoc, qSched)

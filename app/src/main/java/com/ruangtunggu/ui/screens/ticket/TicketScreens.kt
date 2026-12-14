@@ -106,8 +106,8 @@ fun TiketQrScreen(
             poliName = scannedPoliName.ifBlank { baseTicket.poliName },
             doctorName = scannedDoctorName.ifBlank { baseTicket.doctorName },
             scheduleDateTime = scannedScheduleDateTime.ifBlank { baseTicket.scheduleDateTime },
-            qrPayload = scannedQrPayload.ifBlank {
-                buildQueueQrDeepLink(
+            qrPayload = scannedQrPayload.takeIf { it.startsWith("https://ruangtunggu-289e0.web.app/antrean") }
+                ?: buildQueueQrDeepLink(
                     queueId = baseTicket.id,
                     queueNumber = scannedQueueNumber,
                     hospitalName = scannedHospitalName.ifBlank { baseTicket.hospitalName },
@@ -115,10 +115,9 @@ fun TiketQrScreen(
                     doctorName = scannedDoctorName.ifBlank { baseTicket.doctorName },
                     scheduleDateTime = scannedScheduleDateTime.ifBlank { baseTicket.scheduleDateTime }
                 )
-            }
         )
     } else {
-        val safeQr = if (baseTicket.qrPayload.startsWith("ruangtunggu://")) {
+        val safeQr = if (baseTicket.qrPayload.startsWith("https://ruangtunggu-289e0.web.app/antrean")) {
             baseTicket.qrPayload
         } else {
             buildQueueQrDeepLink(

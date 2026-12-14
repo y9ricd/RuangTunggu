@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.RuangTunggu",
+      "sha256_cert_fingerprints": [
+        "37:4F:99:8D:58:C1:35:F9:76:AF:D2:61:2E:0A:A1:52:60:2A:A1:D3:0E:81:0A:3E:64:E8:9D:77:9E:DA:6E:59"
+      ]
+    }
+  }
+]

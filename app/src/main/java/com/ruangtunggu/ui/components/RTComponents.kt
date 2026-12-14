@@ -1299,9 +1299,12 @@ fun RTQueueCard(
     }
 }
 
+const val QUEUE_QR_APP_LINK_BASE = "https://ruangtunggu-289e0.web.app/antrean"
+
 /**
- * Builds a valid Android Deep Link URI (`ruangtunggu://antrean?...`) for the queue QR code
- * so scanning it opens the RuangTunggu app directly on the Queue / Ticket page.
+ * Builds an official HTTPS Android App Link (`https://ruangtunggu-289e0.web.app/antrean?...`)
+ * so built-in QR scanners (Xiaomi, Google Lens, Samsung, iOS) recognize it as a clickable link
+ * and open the RuangTunggu app directly on the Queue / Ticket page.
  */
 fun buildQueueQrDeepLink(
     queueId: String,
@@ -1312,7 +1315,7 @@ fun buildQueueQrDeepLink(
     scheduleDateTime: String
 ): String {
     fun enc(v: String): String = runCatching { URLEncoder.encode(v, "UTF-8") }.getOrDefault(v)
-    return "ruangtunggu://antrean?id=${enc(queueId)}&no=${enc(queueNumber)}&rs=${enc(hospitalName)}&poli=${enc(poliName)}&dokter=${enc(doctorName)}&jadwal=${enc(scheduleDateTime)}"
+    return "$QUEUE_QR_APP_LINK_BASE?id=${enc(queueId)}&no=${enc(queueNumber)}&rs=${enc(hospitalName)}&poli=${enc(poliName)}&dokter=${enc(doctorName)}&jadwal=${enc(scheduleDateTime)}"
 }
 
 /**

@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0E8F7B" />
+  <title>RuangTunggu · Sistem Antrean Digital Rumah Sakit</title>
+  <script>
+    if (window.location.search && window.location.search.indexOf("no=") !== -1) {
+      window.location.replace("/antrean" + window.location.search);
+    }
+  </script>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #F4F9F8;
+      color: #132B3A;
+      min-height: 100vh;
+      margin: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      text-align: center;
+    }
+    .box {
+      max-width: 400px;
+      background: #FFFFFF;
+      border-radius: 22px;
+      padding: 32px 24px;
+      box-shadow: 0 12px 28px rgba(19, 43, 58, 0.08);
+      border: 1px solid #D9E6E3;
+    }
+    h1 { color: #0E8F7B; margin: 0 0 8px; font-size: 24px; }
+    p { color: #5B6F7D; font-size: 14px; line-height: 1.6; margin: 0 0 20px; }
+    a {
+      display: inline-block;
+      background: #0E8F7B;
+      color: #FFFFFF;
+      text-decoration: none;
+      font-weight: 700;
+      padding: 12px 22px;
+      border-radius: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>RuangTunggu</h1>
+    <p>Antre Tanpa Ribet, Sehat Tanpa Menunggu.<br/>Pindai QR Code tiket antrean Anda untuk membuka detail antrean langsung di aplikasi RuangTunggu.</p>
+    <a href="intent://antrean#Intent;scheme=ruangtunggu;package=com.RuangTunggu;end">Buka Aplikasi RuangTunggu</a>
+  </div>
+</body>
+</html>

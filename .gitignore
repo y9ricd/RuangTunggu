@@ -59,6 +59,10 @@ Pengumpulan_Drive/
 ~$*.docx
 ~$*.xlsx
 
+# Firebase local cache & debug logs
+.firebase/
+firebase-debug*.log
+
 # OS-specific files
 .DS_Store
 .DS_Store?
