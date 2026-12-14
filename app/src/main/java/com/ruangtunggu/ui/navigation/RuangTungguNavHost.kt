@@ -1,5 +1,6 @@
 package com.ruangtunggu.ui.navigation
 
+import android.net.Uri
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -7,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -36,8 +38,38 @@ import com.ruangtunggu.ui.screens.ticket.TiketQrScreen
 @Composable
 fun RuangTungguNavHost(
     modifier: Modifier = Modifier,
-    navController: NavHostController = rememberNavController()
+    navController: NavHostController = rememberNavController(),
+    deepLinkUri: Uri? = null,
+    onDeepLinkConsumed: () -> Unit = {}
 ) {
+    LaunchedEffect(deepLinkUri) {
+        val uri = deepLinkUri ?: return@LaunchedEffect
+        if (uri.scheme == "ruangtunggu" && (uri.host == "antrean" || uri.host == "tiket")) {
+            val queueNumber = uri.getQueryParameter("no").orEmpty()
+            val hospitalName = uri.getQueryParameter("rs").orEmpty()
+            val poliName = uri.getQueryParameter("poli").orEmpty()
+            val doctorName = uri.getQueryParameter("dokter").orEmpty()
+            val scheduleDateTime = uri.getQueryParameter("jadwal").orEmpty()
+
+            // Land on Pantau Antrean tab first so Back from Ticket returns to Pantau Antrean
+            navController.navigate(BerandaRoute(initialTab = "ANTREAN")) {
+                popUpTo(0) { inclusive = true }
+                launchSingleTop = true
+            }
+            navController.navigate(
+                TiketQrRoute(
+                    queueNumber = queueNumber,
+                    hospitalName = hospitalName,
+                    poliName = poliName,
+                    doctorName = doctorName,
+                    scheduleDateTime = scheduleDateTime,
+                    qrPayload = uri.toString()
+                )
+            )
+            onDeepLinkConsumed()
+        }
+    }
+
     NavHost(
         navController = navController,
         startDestination = SplashRoute,
@@ -123,7 +155,7 @@ fun RuangTungguNavHost(
                         )
                     )
                 },
-                onNavigateToTiketQr = { navController.navigate(TiketQrRoute) },
+                onNavigateToTiketQr = { navController.navigate(TiketQrRoute()) },
                 onNavigateToDatangKeLoket = { navController.navigate(DatangKeLoketRoute) },
                 onNavigateToChatPetugas = { navController.navigate(ChatPetugasRoute) },
                 onNavigateToNotifikasi = { navController.navigate(NotifikasiRoute) },
@@ -236,16 +268,23 @@ fun RuangTungguNavHost(
             )
         }
 
-        composable<TiketQrRoute> {
+        composable<TiketQrRoute> { backStackEntry ->
+            val route = backStackEntry.toRoute<TiketQrRoute>()
             TiketQrScreen(
-                onBackClick = { navController.popBackStack() }
+                onBackClick = { navController.popBackStack() },
+                scannedQueueNumber = route.queueNumber,
+                scannedHospitalName = route.hospitalName,
+                scannedPoliName = route.poliName,
+                scannedDoctorName = route.doctorName,
+                scannedScheduleDateTime = route.scheduleDateTime,
+                scannedQrPayload = route.qrPayload
             )
         }
 
         composable<DatangKeLoketRoute> {
             DatangKeLoketScreen(
                 onBackClick = { navController.popBackStack() },
-                onShowQrClick = { navController.navigate(TiketQrRoute) }
+                onShowQrClick = { navController.navigate(TiketQrRoute()) }
             )
         }
 

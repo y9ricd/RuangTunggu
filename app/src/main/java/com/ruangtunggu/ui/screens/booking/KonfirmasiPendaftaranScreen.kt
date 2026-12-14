@@ -68,6 +68,7 @@ import com.ruangtunggu.ui.components.RTFloatingCard
 import com.ruangtunggu.ui.components.RTHeaderBackButton
 import com.ruangtunggu.ui.components.RTPrimaryButton
 import com.ruangtunggu.ui.components.RTQrCodeCanvas
+import com.ruangtunggu.ui.components.buildQueueQrDeepLink
 import com.ruangtunggu.ui.components.springClickable
 import com.ruangtunggu.ui.theme.RTColors
 
@@ -684,7 +685,15 @@ fun PendaftaranBerhasilScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         RTQrCodeCanvas(
-                            qrPayload = ticket?.qrPayload ?: "RT-QR|A-023",
+                            qrPayload = ticket?.qrPayload?.takeIf { it.startsWith("ruangtunggu://") }
+                                ?: buildQueueQrDeepLink(
+                                    queueId = ticket?.id ?: "q-a023",
+                                    queueNumber = ticket?.userQueueNumber ?: "A-023",
+                                    hospitalName = ticket?.hospitalName ?: "RS Sehat Sidoarjo",
+                                    poliName = ticket?.poliName ?: "Poli Anak",
+                                    doctorName = ticket?.doctorName ?: "dr. Abdul, Sp.A",
+                                    scheduleDateTime = ticket?.scheduleDateTime ?: "Kam, 22 Okt · 08:00"
+                                ),
                             modifier = Modifier.fillMaxSize()
                         )
                     }

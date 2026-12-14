@@ -54,6 +54,7 @@ import com.ruangtunggu.ui.components.RTFloatingCard
 import com.ruangtunggu.ui.components.RTHeaderBackButton
 import com.ruangtunggu.ui.components.RTPrimaryButton
 import com.ruangtunggu.ui.components.RTQrCodeCanvas
+import com.ruangtunggu.ui.components.buildQueueQrDeepLink
 import com.ruangtunggu.ui.components.tactilePressScale
 import com.ruangtunggu.ui.theme.RTColors
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -88,10 +89,49 @@ class TicketQrViewModel @Inject constructor(
 @Composable
 fun TiketQrScreen(
     onBackClick: () -> Unit,
+    scannedQueueNumber: String = "",
+    scannedHospitalName: String = "",
+    scannedPoliName: String = "",
+    scannedDoctorName: String = "",
+    scannedScheduleDateTime: String = "",
+    scannedQrPayload: String = "",
     viewModel: TicketQrViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val ticket = uiState.ticket
+    val baseTicket = uiState.ticket
+    val ticket = if (scannedQueueNumber.isNotBlank()) {
+        baseTicket.copy(
+            userQueueNumber = scannedQueueNumber,
+            hospitalName = scannedHospitalName.ifBlank { baseTicket.hospitalName },
+            poliName = scannedPoliName.ifBlank { baseTicket.poliName },
+            doctorName = scannedDoctorName.ifBlank { baseTicket.doctorName },
+            scheduleDateTime = scannedScheduleDateTime.ifBlank { baseTicket.scheduleDateTime },
+            qrPayload = scannedQrPayload.ifBlank {
+                buildQueueQrDeepLink(
+                    queueId = baseTicket.id,
+                    queueNumber = scannedQueueNumber,
+                    hospitalName = scannedHospitalName.ifBlank { baseTicket.hospitalName },
+                    poliName = scannedPoliName.ifBlank { baseTicket.poliName },
+                    doctorName = scannedDoctorName.ifBlank { baseTicket.doctorName },
+                    scheduleDateTime = scannedScheduleDateTime.ifBlank { baseTicket.scheduleDateTime }
+                )
+            }
+        )
+    } else {
+        val safeQr = if (baseTicket.qrPayload.startsWith("ruangtunggu://")) {
+            baseTicket.qrPayload
+        } else {
+            buildQueueQrDeepLink(
+                queueId = baseTicket.id,
+                queueNumber = baseTicket.userQueueNumber,
+                hospitalName = baseTicket.hospitalName,
+                poliName = baseTicket.poliName,
+                doctorName = baseTicket.doctorName,
+                scheduleDateTime = baseTicket.scheduleDateTime
+            )
+        }
+        baseTicket.copy(qrPayload = safeQr)
+    }
     val isPaused = ticket.phase == QueuePhase.DIJEDA
 
     Scaffold(

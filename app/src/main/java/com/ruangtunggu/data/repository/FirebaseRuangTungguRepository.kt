@@ -1,5 +1,6 @@
 package com.ruangtunggu.data.repository
 
+import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
@@ -7,6 +8,7 @@ import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
 import com.ruangtunggu.data.local.OfflineTicketStore
 import com.ruangtunggu.data.local.StoredUserAccount
 import com.ruangtunggu.data.seed.MasterDatasetSeeder
@@ -25,6 +27,7 @@ import com.ruangtunggu.domain.model.QueueStatus
 import com.ruangtunggu.domain.model.ReminderToggleItem
 import com.ruangtunggu.domain.repository.AuthRepository
 import com.ruangtunggu.domain.repository.QueueRepository
+import com.ruangtunggu.ui.components.buildQueueQrDeepLink
 import com.ruangtunggu.util.SystemNotificationHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -93,7 +96,7 @@ class FirebaseAuthRepositoryImpl @Inject constructor(
             val uid = authResult.user?.uid
                 ?: return Result.failure(IllegalStateException("Gagal mendapatkan sesi pengguna Firebase"))
 
-            val profile = fetchProfileFromFirestore(uid) ?: run {
+            val profile = fetchProfileFromFirestore(uid, preferServer = true) ?: run {
                 val derivedName = if (cleanId.contains("@")) {
                     cleanId.substringBefore("@").replaceFirstChar { it.uppercaseChar() }
                 } else {
@@ -113,6 +116,21 @@ class FirebaseAuthRepositoryImpl @Inject constructor(
                 newProfile
             }
 
+            // Record live online login timestamp in Firestore `patients/{uid}`
+            runCatching {
+                firestore.collection(FirestoreCollections.PATIENTS)
+                    .document(uid)
+                    .set(
+                        mapOf(
+                            "last_login_at" to System.currentTimeMillis(),
+                            "auth_email" to resolvedEmail,
+                            "is_online" to true
+                        ),
+                        SetOptions.merge()
+                    )
+                    .await()
+            }
+
             _currentProfileFlow.value = profile
             offlineTicketStore.saveAccount(StoredUserAccount(profile = profile, passwordPlain = password))
             offlineTicketStore.saveCurrentProfile(profile)
@@ -122,6 +140,8 @@ class FirebaseAuthRepositoryImpl @Inject constructor(
                 message = "Anda berhasil masuk ke akun RuangTunggu."
             )
             Result.success(profile)
+        } catch (e: FirebaseNetworkException) {
+            Result.failure(IllegalStateException("Tidak ada koneksi internet. Pastikan Wi-Fi atau data seluler aktif."))
         } catch (e: FirebaseAuthInvalidUserException) {
             Result.failure(IllegalArgumentException("Akun tidak ditemukan. Silakan daftar terlebih dahulu."))
         } catch (e: FirebaseAuthInvalidCredentialsException) {
@@ -184,6 +204,8 @@ class FirebaseAuthRepositoryImpl @Inject constructor(
             )
 
             Result.success(newProfile)
+        } catch (e: FirebaseNetworkException) {
+            Result.failure(IllegalStateException("Tidak ada koneksi internet. Pastikan Wi-Fi atau data seluler aktif."))
         } catch (e: FirebaseAuthUserCollisionException) {
             Result.failure(IllegalArgumentException("Email/nomor sudah terdaftar. Silakan masuk."))
         } catch (e: Exception) {
@@ -310,8 +332,16 @@ class FirebaseAuthRepositoryImpl @Inject constructor(
     private suspend fun resolveAuthEmail(nikOrEmail: String): String {
         if (nikOrEmail.contains("@")) return nikOrEmail
 
-        // Look up by NIK or phone in Firestore patients collection
-        val byNik = runCatching {
+        // Look up by NIK or phone in Firestore patients collection (supports auth_email or email)
+        val byNikDoc = runCatching {
+            firestore.collection(FirestoreCollections.PATIENTS)
+                .whereEqualTo("nik", nikOrEmail)
+                .limit(1)
+                .get(Source.SERVER)
+                .await()
+                .documents
+                .firstOrNull()
+        }.getOrNull() ?: runCatching {
             firestore.collection(FirestoreCollections.PATIENTS)
                 .whereEqualTo("nik", nikOrEmail)
                 .limit(1)
@@ -319,11 +349,19 @@ class FirebaseAuthRepositoryImpl @Inject constructor(
                 .await()
                 .documents
                 .firstOrNull()
-                ?.getString("auth_email")
         }.getOrNull()
-        if (!byNik.isNullOrBlank()) return byNik
+        val byNikEmail = byNikDoc?.getString("auth_email") ?: byNikDoc?.getString("email")
+        if (!byNikEmail.isNullOrBlank() && byNikEmail.contains("@")) return byNikEmail
 
-        val byPhone = runCatching {
+        val byPhoneDoc = runCatching {
+            firestore.collection(FirestoreCollections.PATIENTS)
+                .whereEqualTo("phone", nikOrEmail)
+                .limit(1)
+                .get(Source.SERVER)
+                .await()
+                .documents
+                .firstOrNull()
+        }.getOrNull() ?: runCatching {
             firestore.collection(FirestoreCollections.PATIENTS)
                 .whereEqualTo("phone", nikOrEmail)
                 .limit(1)
@@ -331,20 +369,22 @@ class FirebaseAuthRepositoryImpl @Inject constructor(
                 .await()
                 .documents
                 .firstOrNull()
-                ?.getString("auth_email")
         }.getOrNull()
-        if (!byPhone.isNullOrBlank()) return byPhone
+        val byPhoneEmail = byPhoneDoc?.getString("auth_email") ?: byPhoneDoc?.getString("email")
+        if (!byPhoneEmail.isNullOrBlank() && byPhoneEmail.contains("@")) return byPhoneEmail
 
         return offlineTicketStore.findAccountByIdentifier(nikOrEmail)?.profile?.email
             ?.takeIf { it.contains("@") }
             ?: "$nikOrEmail@ruangtunggu.id"
     }
 
-    private suspend fun fetchProfileFromFirestore(uid: String): PatientProfile? {
-        val doc = firestore.collection(FirestoreCollections.PATIENTS)
-            .document(uid)
-            .get()
-            .await()
+    private suspend fun fetchProfileFromFirestore(uid: String, preferServer: Boolean = false): PatientProfile? {
+        val docRef = firestore.collection(FirestoreCollections.PATIENTS).document(uid)
+        val doc = if (preferServer) {
+            runCatching { docRef.get(Source.SERVER).await() }.getOrElse { docRef.get().await() }
+        } else {
+            docRef.get().await()
+        }
         if (!doc.exists()) return null
         return PatientProfile(
             id = doc.getString("id") ?: uid,
@@ -599,15 +639,28 @@ class FirebaseQueueRepositoryImpl @Inject constructor(
                     val sequence = (doc.get("upcoming_sequence") as? List<*>)?.mapNotNull { it as? String }
                         ?: emptyList()
 
+                    val qId = doc.getString("id") ?: doc.id
+                    val qNum = doc.getString("user_queue_number") ?: "A-024"
+                    val qPoli = doc.getString("poli_name") ?: "Poli Umum"
+                    val qDoc = doc.getString("doctor_name") ?: "Dokter"
+                    val qHosp = doc.getString("hospital_name") ?: "Rumah Sakit"
+                    val qSched = doc.getString("schedule_date_time") ?: "-"
+                    val rawQr = doc.getString("qr_payload").orEmpty()
+                    val normalizedQr = if (rawQr.startsWith("ruangtunggu://")) {
+                        rawQr
+                    } else {
+                        buildQueueQrDeepLink(qId, qNum, qHosp, qPoli, qDoc, qSched)
+                    }
+
                     ActiveQueue(
-                        id = doc.getString("id") ?: doc.id,
-                        userQueueNumber = doc.getString("user_queue_number") ?: "A-024",
+                        id = qId,
+                        userQueueNumber = qNum,
                         currentServedNumber = doc.getString("current_served_number") ?: "A-019",
-                        poliName = doc.getString("poli_name") ?: "Poli Umum",
-                        doctorName = doc.getString("doctor_name") ?: "Dokter",
-                        hospitalName = doc.getString("hospital_name") ?: "Rumah Sakit",
+                        poliName = qPoli,
+                        doctorName = qDoc,
+                        hospitalName = qHosp,
                         hospitalAddress = doc.getString("hospital_address") ?: "-",
-                        scheduleDateTime = doc.getString("schedule_date_time") ?: "-",
+                        scheduleDateTime = qSched,
                         estimatedServeClock = doc.getString("estimated_serve_clock") ?: "08:30",
                         remainingQueues = (doc.getLong("remaining_queues") ?: 5L).toInt(),
                         avgConsultMinutesMin = (doc.getLong("avg_consult_minutes_min") ?: 5L).toInt(),
@@ -616,7 +669,7 @@ class FirebaseQueueRepositoryImpl @Inject constructor(
                         phase = phase,
                         status = status,
                         upcomingSequence = sequence,
-                        qrPayload = doc.getString("qr_payload") ?: "",
+                        qrPayload = normalizedQr,
                         isOfflineCached = true
                     )
                 }
@@ -809,10 +862,18 @@ class FirebaseQueueRepositoryImpl @Inject constructor(
         val servedNumber = "$prefix-%03d".format(servedInt)
         val sequence = (servedInt + 1..myNumberInt).map { "$prefix-%03d".format(it) }
         val scheduleStr = "$dateLabel · $slotTime"
-        val qrPayload = "RT-QR|$userNumber|${hospital.name}|${poli.name}|${doctor.name}|$scheduleStr"
+        val queueId = "q-${userNumber.lowercase()}-${System.currentTimeMillis()}"
+        val qrPayload = buildQueueQrDeepLink(
+            queueId = queueId,
+            queueNumber = userNumber,
+            hospitalName = hospital.name,
+            poliName = poli.name,
+            doctorName = doctor.name,
+            scheduleDateTime = scheduleStr
+        )
 
         val newQueue = ActiveQueue(
-            id = "q-${userNumber.lowercase()}-${System.currentTimeMillis()}",
+            id = queueId,
             userQueueNumber = userNumber,
             currentServedNumber = servedNumber,
             poliName = poli.name,
@@ -1050,7 +1111,14 @@ class FirebaseQueueRepositoryImpl @Inject constructor(
             phase = QueuePhase.MENUNGGU,
             status = QueueStatus.ACTIVE,
             upcomingSequence = listOf("$prefix-004", "$prefix-005", "$prefix-006", newNumber),
-            qrPayload = "RT-QR|$newNumber|${current.hospitalName}|${current.poliName}|${current.doctorName}|$newDateLabel $newSlotTime"
+            qrPayload = buildQueueQrDeepLink(
+                queueId = current.id,
+                queueNumber = newNumber,
+                hospitalName = current.hospitalName,
+                poliName = current.poliName,
+                doctorName = current.doctorName,
+                scheduleDateTime = "$newDateLabel · $newSlotTime"
+            )
         )
         _activeQueueFlow.value = updated
         offlineTicketStore.saveOfflineTicket(updated)

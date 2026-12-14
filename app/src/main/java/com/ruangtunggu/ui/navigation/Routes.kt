@@ -56,7 +56,14 @@ data class KonfirmasiPendaftaranRoute(
 object PendaftaranBerhasilRoute
 
 @Serializable
-object TiketQrRoute
+data class TiketQrRoute(
+    val queueNumber: String = "",
+    val hospitalName: String = "",
+    val poliName: String = "",
+    val doctorName: String = "",
+    val scheduleDateTime: String = "",
+    val qrPayload: String = ""
+)
 
 @Serializable
 object DatangKeLoketRoute

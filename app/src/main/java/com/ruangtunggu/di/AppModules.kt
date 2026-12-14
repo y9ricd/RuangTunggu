@@ -26,7 +26,11 @@ object FirebaseModule {
 
     @Provides
     @Singleton
-    fun provideFirebaseFirestore(): FirebaseFirestore = Firebase.firestore
+    fun provideFirebaseFirestore(): FirebaseFirestore {
+        return Firebase.firestore.apply {
+            enableNetwork()
+        }
+    }
 }
 
 @Module

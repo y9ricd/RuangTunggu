@@ -90,6 +90,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import java.net.URLEncoder
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -1298,8 +1300,24 @@ fun RTQueueCard(
 }
 
 /**
+ * Builds a valid Android Deep Link URI (`ruangtunggu://antrean?...`) for the queue QR code
+ * so scanning it opens the RuangTunggu app directly on the Queue / Ticket page.
+ */
+fun buildQueueQrDeepLink(
+    queueId: String,
+    queueNumber: String,
+    hospitalName: String,
+    poliName: String,
+    doctorName: String,
+    scheduleDateTime: String
+): String {
+    fun enc(v: String): String = runCatching { URLEncoder.encode(v, "UTF-8") }.getOrDefault(v)
+    return "ruangtunggu://antrean?id=${enc(queueId)}&no=${enc(queueNumber)}&rs=${enc(hospitalName)}&poli=${enc(poliName)}&dokter=${enc(doctorName)}&jadwal=${enc(scheduleDateTime)}"
+}
+
+/**
  * Deterministic Offline-First QR Code Canvas matching Pendaftaran berhasil.png & DL02_Tunjukkan_Tiket 1.png.
- * Works 100% offline from locally cached ticket payload without internet dependency.
+ * Uses proper ErrorCorrectionLevel.M, quiet-zone margin, and crisp solid modules for instant camera scanning.
  */
 @Suppress("FunctionName")
 @Composable
@@ -1311,14 +1329,15 @@ fun RTQrCodeCanvas(
     val bitMatrix = remember(qrPayload) {
         runCatching {
             val hints = mapOf(
-                EncodeHintType.MARGIN to 0,
-                EncodeHintType.CHARACTER_SET to "UTF-8"
+                EncodeHintType.MARGIN to 2,
+                EncodeHintType.CHARACTER_SET to "UTF-8",
+                EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M
             )
             QRCodeWriter().encode(
                 qrPayload,
                 BarcodeFormat.QR_CODE,
-                21,
-                21,
+                0,
+                0,
                 hints
             )
         }.getOrNull()
@@ -1334,11 +1353,10 @@ fun RTQrCodeCanvas(
             for (row in 0 until rows) {
                 for (col in 0 until cols) {
                     if (bitMatrix.get(col, row)) {
-                        drawRoundRect(
+                        drawRect(
                             color = RTColors.NavyHeading,
-                            topLeft = Offset(col * cellW + 0.5f, row * cellH + 0.5f),
-                            size = Size(cellW - 1f, cellH - 1f),
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.5f, 2.5f)
+                            topLeft = Offset(col * cellW, row * cellH),
+                            size = Size(cellW + 0.5f, cellH + 0.5f)
                         )
                     }
                 }
